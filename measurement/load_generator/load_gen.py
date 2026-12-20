@@ -34,13 +34,16 @@ def write_one(seq, target, size):
     con = f"{seq}|{t_send:.6f}".ljust(size, "x")  # 固定 cin 大小（控制變因）
     body = {"m2m:cin": {"con": con}}
     t0 = time.perf_counter()
+    upstream = target
     try:
         r = session().post(data_url(target), json=body, headers=headers(ty=4), timeout=10)
         status = r.status_code
+        # 經過 Nginx 時，實際處理的 MN 由回應標頭得知（需 Nginx 設 add_header X-Upstream $upstream_addr）
+        upstream = r.headers.get("X-Upstream", target)
     except requests.RequestException as e:
         status = type(e).__name__
     latency = (time.perf_counter() - t0) * 1000
-    return [seq, target, f"{t_send:.6f}", f"{latency:.3f}", status]
+    return [seq, target, upstream, f"{t_send:.6f}", f"{latency:.3f}", status]
 
 
 def main():
@@ -71,10 +74,10 @@ def main():
 
     with open(out, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["seq", "target", "t_send", "latency_ms", "status"])
+        w.writerow(["seq", "target", "upstream", "t_send", "latency_ms", "status"])
         w.writerows(rows)
 
-    ok = sum(1 for r in rows if r[4] == 201)
+    ok = sum(1 for r in rows if r[5] == 201)
     print(f"完成：成功 {ok}/{args.count}，耗時 {elapsed:.2f}s，吞吐量 {ok / elapsed:.1f} 筆/秒")
     print(f"寫到 {out}")
 

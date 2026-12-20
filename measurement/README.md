@@ -4,9 +4,10 @@
 |---|---|
 | `load_generator/load_gen.py` | 對 DATA 並行寫入 cin，記錄每筆寫入延遲 → `results/raw/write_<tag>.csv` |
 | `receiver/receiver.py` | 接收訂閱通知，記錄送達延遲 → `results/raw/notify_<tag>.csv` |
-| `analysis/analyze.py` | 算 p50 / p95 / p99、吞吐量、通知延遲 → `results/summary.csv`、`results/figures/` |
+| `analysis/analyze.py` | 算 p50 / p95 / p99、吞吐量、通知延遲、CPU、分派均勻度；跟基準組比較 → `results/summary.csv`、`results/comparison.csv`、`results/figures/` |
 | `analysis/make_fake_data.py` | 產生假資料，測試 analyze.py 用 |
 | `run_sweep.py` | **自動跑一整組量測**（每個訂閱數 × 每次：開接收端 → 建訂閱 → 寫入 → 等通知收完 → 清掉） |
+| `cpu_monitor.py` | 量測期間定時記錄各 MN 容器的 CPU / 記憶體 → `results/raw/cpu_<tag>.csv` |
 | `dev_setup.py` | A 自己測試用：在單台 MN 建 AE / DATA / N 個訂閱（正式實驗的資源樹由 B 負責） |
 | `common.py` | 共用設定（讀 `.env`、資源路徑、高精度時鐘） |
 
@@ -27,6 +28,8 @@
 ```
 py -3.10 measurement/run_sweep.py                    # 基準組：0/10/50/100/500 訂閱 × 3 次，每次 200 筆
 py -3.10 measurement/run_sweep.py --prefix mn2       # 換部署方式時加前綴
+py -3.10 measurement/run_sweep.py --subs 100 --concurrency 1 2 4 8   # 並行寫入壓測
+py -3.10 measurement/run_sweep.py --prefix rr4 --dispatcher --cpu    # RR：送給 Nginx，同時記錄 CPU
 py -3.10 measurement/analysis/analyze.py             # 跑完統計、畫圖
 ```
 
@@ -50,6 +53,18 @@ py -3.10 measurement/analysis/analyze.py
 ```
 
 `--tag` 的命名規則是 `subs<訂閱數>_run<次>`，要區分部署方式就加前綴，例如 `mn2_subs100_run1`、`rr4_subs100_run1`。analyze.py 會依前綴分組畫在同一張圖。
+
+## 分析輸出怎麼看
+
+- `summary.csv`：每次量測一列。`notify_n` < `notify_expected` 代表通知沒收齊；`dispatch` 是各台 MN 分到幾筆，`dispatch_cv` 越接近 0 越平均。
+- `comparison.csv`：各組跟 baseline 比，`p95_reduction_pct` 對照成功標準「500 訂閱時 p95 降低 ≥ 30%」，`throughput_ratio` 對照「吞吐量隨 MN 數近線性成長」（例如 rr4 應該接近 4 倍）。
+- 跑完 analyze.py 終端機也會列出寫入失敗、通知沒收齊的量測，正式報告前要確認。
+
+## 需要 B 配合的地方
+
+- **分派均勻度**：經過 Nginx 時 A 看不到是哪台 MN 處理的，需要 Nginx 在回應加上
+  `add_header X-Upstream $upstream_addr always;`，load_gen.py 會自動記錄到 `upstream` 欄位。
+- **CPU 監測**：MN 容器名稱要能從 `docker stats` 看出是哪台（例如 mn1、mn2…）。
 
 ## 注意
 
