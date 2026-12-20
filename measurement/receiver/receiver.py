@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common import RAW_DIR, env, now  # noqa: E402
 
-PAYLOAD = re.compile(r"(\d+)\|(\d+\.\d+)")
+PAYLOAD = re.compile(r"(-?\d+)\|(\d+\.\d+)")
 SUB = re.compile(r"(sub_\d{4})")
 
 
@@ -29,12 +29,14 @@ class Recorder:
         self.w = csv.writer(self.f)
         self.w.writerow(["seq", "sub", "t_send", "t_recv", "notify_ms"])
         self.count = 0
+        self.last = now()  # 最後一次收到通知的時間，用來判斷通知收完沒
 
     def add(self, seq, sub, t_send, t_recv):
         with self.lock:
             self.w.writerow([seq, sub, f"{t_send:.6f}", f"{t_recv:.6f}",
                              f"{(t_recv - t_send) * 1000:.3f}"])
             self.count += 1
+            self.last = now()
             if self.count % 500 == 0:
                 self.f.flush()
 
@@ -50,7 +52,9 @@ def make_handler(rec):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             text = body.decode("utf-8", errors="replace")
             m = PAYLOAD.search(text)
-            if m:  # 一般通知；沒有 payload 的是建立訂閱時的驗證請求（vrq），直接回 200
+            if m and int(m.group(1)) < 0:  # 暖機寫入（seq=-1），不記錄
+                pass
+            elif m:  # 一般通知；沒有 payload 的是建立訂閱時的驗證請求（vrq），直接回 200
                 s = SUB.search(self.path) or SUB.search(text)  # nu 路徑帶訂閱名稱
                 rec.add(int(m.group(1)), s.group(1) if s else "", float(m.group(2)), t_recv)
             self.send_response(200)

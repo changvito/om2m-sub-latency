@@ -6,6 +6,7 @@
 | `receiver/receiver.py` | 接收訂閱通知，記錄送達延遲 → `results/raw/notify_<tag>.csv` |
 | `analysis/analyze.py` | 算 p50 / p95 / p99、吞吐量、通知延遲 → `results/summary.csv`、`results/figures/` |
 | `analysis/make_fake_data.py` | 產生假資料，測試 analyze.py 用 |
+| `run_sweep.py` | **自動跑一整組量測**（每個訂閱數 × 每次：開接收端 → 建訂閱 → 寫入 → 等通知收完 → 清掉） |
 | `dev_setup.py` | A 自己測試用：在單台 MN 建 AE / DATA / N 個訂閱（正式實驗的資源樹由 B 負責） |
 | `common.py` | 共用設定（讀 `.env`、資源路徑、高精度時鐘） |
 
@@ -21,10 +22,18 @@
 - `RECEIVER_PORT`：接收端在本機開的 port
 - `RECEIVER_NU`：訂閱的 nu，要是 **MN 那邊連得到** 的接收端網址
 
-## 一次量測的流程（以 100 個訂閱、第 1 次為例）
+## 自動跑整組（建議）
 
 ```
-# 1. 開接收端（另開一個終端機，量完按 Ctrl+C 結束才會存檔）
+py -3.10 measurement/run_sweep.py                    # 基準組：0/10/50/100/500 訂閱 × 3 次，每次 200 筆
+py -3.10 measurement/run_sweep.py --prefix mn2       # 換部署方式時加前綴
+py -3.10 measurement/analysis/analyze.py             # 跑完統計、畫圖
+```
+
+## 手動跑一次量測的流程（以 100 個訂閱、第 1 次為例）
+
+```
+# 1. 先開接收端（OM2M 建訂閱時會先打接收端驗證，沒開會失敗；量完按 Ctrl+C 結束才會存檔）
 py -3.10 measurement/receiver/receiver.py --tag subs100_run1
 
 # 2. 建訂閱（B 的環境還沒好之前，用 dev_setup 在 Lab 的 MN 上建）
