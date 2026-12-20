@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common import FIG_DIR, RAW_DIR, REPO  # noqa: E402
 
 NAME = re.compile(r"write_(?:(?P<group>.+?)_)?subs(?P<subs>\d+)_run(?P<run>\d+)\.csv$")
-METRICS = ("p50", "p95", "p99", "throughput", "notify_p50", "notify_p95", "cpu_avg", "cpu_max")
+METRICS = ("p50", "p95", "p99", "throughput", "fail_pct", "p95_all", "notify_p50", "notify_p95", "cpu_avg", "cpu_max")
 
 
 def read_csv(path):
@@ -54,6 +54,9 @@ def summarize(path):
         "n": len(rows), "ok": len(ok),
         "p50": pct(lat, 50), "p95": pct(lat, 95), "p99": pct(lat, 99),
         "throughput": len(ok) / span if span > 0 else np.nan,
+        # 失敗也要看：OM2M 通知執行緒池滿了會回 500，此時只看成功的延遲會失真
+        "fail_pct": (len(rows) - len(ok)) / len(rows) * 100 if rows else np.nan,
+        "p95_all": pct(np.array([float(r["latency_ms"]) for r in rows]), 95),
     }
 
     # 分派均勻度：每台 MN 處理幾筆（舊版 CSV 沒有 upstream 欄位就用 target）
@@ -124,7 +127,7 @@ def main():
         raise SystemExit(f"{RAW_DIR} 沒有符合的 write_*.csv")
 
     # ---- summary.csv ----
-    cols = ["group", "subs", "run", "n", "ok", "p50", "p95", "p99", "throughput",
+    cols = ["group", "subs", "run", "n", "ok", "fail_pct", "p50", "p95", "p99", "p95_all", "throughput",
             "notify_p50", "notify_p95", "notify_n", "notify_expected",
             "cpu_avg", "cpu_max", "n_mn", "dispatch_cv", "dispatch", "file"]
     out = REPO / "results" / "summary.csv"
@@ -147,15 +150,17 @@ def main():
             print(f"注意：{r['file']} 通知只收到 {r['notify_n']} / {r['notify_expected']}")
 
     # ---- 圖：寫入延遲、吞吐量、通知延遲 ----
-    fig, axes = plt.subplots(1, 3, figsize=(16, 4.4))
+    fig, axes = plt.subplots(1, 4, figsize=(21, 4.4))
     plot_lines(axes[0], agg, "p50", label_key=True)
     plot_lines(axes[0], agg, "p95", label_key=True, style="--")
     plot_lines(axes[1], agg, "throughput")
     plot_lines(axes[2], agg, "notify_p50", label_key=True)
     plot_lines(axes[2], agg, "notify_p95", label_key=True, style="--")
+    plot_lines(axes[3], agg, "fail_pct")
     axes[0].set(xlabel="訂閱數", ylabel="寫入延遲 (ms)", title="寫入延遲 vs 訂閱數")
     axes[1].set(xlabel="訂閱數", ylabel="成功寫入 / 秒", title="吞吐量 vs 訂閱數")
     axes[2].set(xlabel="訂閱數", ylabel="通知送達延遲 (ms)", title="通知延遲 vs 訂閱數")
+    axes[3].set(xlabel="訂閱數", ylabel="寫入失敗率 (%)", title="寫入失敗率 vs 訂閱數", ylim=(-5, 105))
     for ax in axes:
         ax.grid(alpha=0.3)
         if ax.get_legend_handles_labels()[0]:
@@ -180,13 +185,13 @@ def main():
 
     # ---- 終端機摘要 ----
     print(f"\n{'group':<12}{'subs':>6}{'runs':>5}{'p50':>9}{'p95':>9}{'p99':>9}"
-          f"{'tput':>8}{'ntf_p50':>9}{'cpu':>7}")
+          f"{'tput':>8}{'fail%':>7}{'ntf_p50':>9}{'cpu':>7}")
     for g, by_subs in sorted(agg.items()):
         for x in sorted(by_subs):
             rs = by_subs[x]
             m = {k: mean_of(rs, k)[0] for k in METRICS}
             print(f"{g:<12}{x:>6}{len(rs):>5}{m['p50']:>9.1f}{m['p95']:>9.1f}{m['p99']:>9.1f}"
-                  f"{m['throughput']:>8.1f}{m['notify_p50']:>9.1f}{m['cpu_avg']:>7.1f}")
+                  f"{m['throughput']:>8.1f}{m['fail_pct']:>7.1f}{m['notify_p50']:>9.1f}{m['cpu_avg']:>7.1f}")
 
     # ---- comparison.csv：各組 vs 基準組（成功標準：p95 降低 ≥ 30%、吞吐量隨 MN 數成長）----
     base = agg.get(args.baseline)
