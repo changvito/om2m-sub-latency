@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+
+# 環境設定（含帳密 / IP）
+.env
+
+# 原始量測資料
+results/raw/*
+!results/raw/.gitkeep
+
+# OS / Office
+.DS_Store
+Thumbs.db
+~$*

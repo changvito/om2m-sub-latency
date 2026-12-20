@@ -1,0 +1,54 @@
+# 訂閱越多，寫入越慢？
+
+OM2M 訂閱規模對寫入延遲的量測、瓶頸分析，與 Docker 分層部署 / Round Robin 最佳化。
+Group 5｜Term Project（方向 ③ 效能與擴充性）
+
+提案投影片：[docs/Group5_Proposal_訂閱規模與寫入延遲_RR.pptx](docs/Group5_Proposal_訂閱規模與寫入延遲_RR.pptx)
+
+## 要回答的問題
+
+- Q1 訂閱數增加，寫入延遲怎麼成長？
+- Q2 慢在「比對」還是「送通知」？
+- Q3 enc 過濾、分層部署、Round Robin 能改善多少？
+
+## 分工
+
+| | 負責人 | 資料夾 | 內容 |
+|---|---|---|---|
+| **A 量測端** | P76151767 | [`measurement/`](measurement/) | 負載產生器、接收端、統計分位數、畫圖；RR：並行寫入壓測、各 MN CPU 與分派均勻度 |
+| **B 系統端** | P76151068 | [`system/`](system/) | compose 多 MN、資源樹與 ACP、enc、分層部署；RR：Nginx 分派器、各 MN 同步建訂閱、健康檢查 |
+| 兩人一起 | | [`results/`](results/)、`docs/` | 瓶頸分析、三種部署比較、書面報告 |
+
+## 資料夾結構
+
+```
+docs/                提案、報告、規格筆記
+measurement/   (A)   load_generator/  receiver/  analysis/
+system/        (B)   docker-compose、nginx/、scripts/（建資源樹、ACP、訂閱）
+results/             raw/（原始 CSV，不進 git）  figures/（圖表）
+```
+
+## 介面約定（A 與 B 對接的地方）
+
+B 建好環境後，A 的程式只依賴下面這些，改動時請先在 issue 講一聲：
+
+- 資源路徑：`/<mn-cse>/<mn-name>/PERF_WRITER/DATA`
+- 訂閱名稱：`sub_0001` … `sub_0500`，`nu` 指向 A 的接收端
+- AE / ACP：`PERF_WRITER` + `PERF_ACP`（不用 admin:admin）
+- 各 MN 與 Nginx 分派器的位址、port：寫在 `.env`（範本見 `.env.example`）
+
+## 協作流程
+
+1. 不直接 push 到 `main`。各自開分支：A 用 `a/<功能>`，B 用 `b/<功能>`（例如 `a/load-generator`、`b/compose-multi-mn`）。
+2. 做完開 Pull Request，請另一人看過再合併。
+3. 開始工作前先 `git pull`，減少衝突。
+4. 工作項目用 GitHub Issues 追蹤，標 `A` / `B` label。
+
+## 時程
+
+| 週 | 目標 |
+|---|---|
+| W15 | 環境 + 腳本：compose 多 MN + Nginx、負載與接收程式 |
+| W16 | 基準量測：0→500 訂閱，每組 3 次 |
+| W17 | 改善 + 審查：enc、分層、Round Robin；進度審查 |
+| W18 | Demo + 報告：數據、GitHub README |
