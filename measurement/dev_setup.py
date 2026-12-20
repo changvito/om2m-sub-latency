@@ -23,6 +23,8 @@ def post(url, ty, body):
     print(f"  {ok} {r.status_code} {url} {'(已存在)' if r.status_code == 409 else ''}")
     if r.status_code not in (201, 409):
         print("   ", r.text[:300])
+        if "verification" in r.text:
+            print("    → OM2M 連不到接收端：receiver.py 有先開嗎？RECEIVER_NU 填對了嗎？")
     return r
 
 
@@ -31,7 +33,8 @@ def setup(mn, n_subs, nu):
     post(cse, 2, {"m2m:ae": {"rn": AE_NAME, "api": "perf.writer", "rr": False}})
     post(f"{cse}/{AE_NAME}", 3, {"m2m:cnt": {"rn": CNT_NAME, "mni": 100}})
     for i in range(1, n_subs + 1):
-        post(data_url(mn), 23, {"m2m:sub": {"rn": sub_name(i), "nu": [nu], "nct": 1}})
+        # nu 後面接訂閱名稱，接收端從網址路徑就知道是哪個訂閱送來的
+        post(data_url(mn), 23, {"m2m:sub": {"rn": sub_name(i), "nu": [nu.rstrip("/") + "/" + sub_name(i)], "nct": 1}})
 
 
 def clean(mn):

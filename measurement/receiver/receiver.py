@@ -51,7 +51,7 @@ def make_handler(rec):
             text = body.decode("utf-8", errors="replace")
             m = PAYLOAD.search(text)
             if m:  # 一般通知；沒有 payload 的是建立訂閱時的驗證請求（vrq），直接回 200
-                s = SUB.search(text)
+                s = SUB.search(self.path) or SUB.search(text)  # nu 路徑帶訂閱名稱
                 rec.add(int(m.group(1)), s.group(1) if s else "", float(m.group(2)), t_recv)
             self.send_response(200)
             self.send_header("Content-Length", "0")
