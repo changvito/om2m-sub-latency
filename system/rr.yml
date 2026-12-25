@@ -1,0 +1,14 @@
+services:
+  dispatcher:
+    image: nginx:1.28-alpine
+    ports:
+      - "8300:8300"
+    volumes:
+      - ./nginx:/etc/nginx/rr:ro
+      - ./nginx/backends-${MN_COUNT:-4}.conf:/etc/nginx/backends.conf:ro
+    command: ["nginx", "-c", "/etc/nginx/rr/nginx.conf", "-g", "daemon off;"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8300/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
