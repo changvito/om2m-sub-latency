@@ -1,0 +1,4 @@
+services:
+  mn1:
+    environment:
+      JAVA_TOOL_OPTIONS: "-Dorg.eclipse.om2m.maxThreadPoolSize=${POOL_SIZE:?Set POOL_SIZE}"

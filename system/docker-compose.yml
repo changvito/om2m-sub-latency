@@ -1,0 +1,63 @@
+name: om2m-perf
+
+x-mn: &mn
+  image: om2m-mncse:lab8
+  pull_policy: never
+
+services:
+  mn1:
+    <<: *mn
+    ports:
+      - "8291:8291"
+    volumes:
+      - type: bind
+        source: ./runtime/mn1/configuration
+        target: /mncse/configuration
+        bind:
+          create_host_path: false
+      - mn1-data:/mncse/database
+
+  mn2:
+    <<: *mn
+    profiles: [two, four]
+    ports:
+      - "8292:8292"
+    volumes:
+      - type: bind
+        source: ./runtime/mn2/configuration
+        target: /mncse/configuration
+        bind:
+          create_host_path: false
+      - mn2-data:/mncse/database
+
+  mn3:
+    <<: *mn
+    profiles: [four]
+    ports:
+      - "8293:8293"
+    volumes:
+      - type: bind
+        source: ./runtime/mn3/configuration
+        target: /mncse/configuration
+        bind:
+          create_host_path: false
+      - mn3-data:/mncse/database
+
+  mn4:
+    <<: *mn
+    profiles: [four]
+    ports:
+      - "8294:8294"
+    volumes:
+      - type: bind
+        source: ./runtime/mn4/configuration
+        target: /mncse/configuration
+        bind:
+          create_host_path: false
+      - mn4-data:/mncse/database
+
+volumes:
+  mn1-data:
+  mn2-data:
+  mn3-data:
+  mn4-data:
