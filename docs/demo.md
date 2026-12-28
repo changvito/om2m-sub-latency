@@ -31,6 +31,8 @@ for n in 1 2 3 4; do curl -s -o /dev/null -w "mn$n %{http_code}\n" -H "X-M2M-Ori
 
 ## 流程
 
+簡報：`docs/Group5_Final_訂閱規模與寫入延遲.pptx`（每頁的講者備註就是講稿）。
+
 | 時間 | 內容 | 畫面 |
 |---|---|---|
 | 0:00–1:00 | **問題**：Lab 每個 container 只有 2～3 個訂閱，真實系統有數百個。訂閱多了，寫入端會不會被拖垮？三個問題 Q1～Q3 | 簡報 |

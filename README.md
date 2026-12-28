@@ -5,7 +5,7 @@ Group 5｜Term Project（方向 ③ 效能與擴充性）
 
 提案投影片：[docs/Group5_Proposal_訂閱規模與寫入延遲_RR.pptx](docs/Group5_Proposal_訂閱規模與寫入延遲_RR.pptx)
 
-**期末報告：[docs/final-report.md](docs/final-report.md)**　｜　Demo 流程：[docs/demo.md](docs/demo.md)　｜　量測端：[docs/A-measurement.md](docs/A-measurement.md)　｜　系統端：[docs/B-system.md](docs/B-system.md)
+**期末報告：[docs/final-report.md](docs/final-report.md)**　｜　簡報：[docs/Group5_Final_訂閱規模與寫入延遲.pptx](docs/Group5_Final_訂閱規模與寫入延遲.pptx)　｜　Demo 流程：[docs/demo.md](docs/demo.md)　｜　量測端：[docs/A-measurement.md](docs/A-measurement.md)　｜　系統端：[docs/B-system.md](docs/B-system.md)
 
 ## 結論
 

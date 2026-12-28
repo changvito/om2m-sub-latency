@@ -199,6 +199,7 @@ B 的量測：每台 10 個訂閱，只改變 Nginx 分派的後端數。
 | `results/sweep1_nocpu/` | 第一次 sweep，用於重現性比較 |
 | `results/figures/` | 所有圖表 |
 | `docs/demo.md` | Demo 流程 |
+| `docs/Group5_Final_訂閱規模與寫入延遲.pptx` | 期末簡報（講者備註附講稿） |
 
 ```bash
 py -3.10 measurement/run_sweep.py --prefix single --subs-http 1 --cpu
