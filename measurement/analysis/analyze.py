@@ -201,6 +201,31 @@ def main():
         plt.close(fig)
         print(f"圖：{FIG_DIR / 'cpu_vs_subs.png'}")
 
+    # ---- 部署方式比較長條圖：各組在同一個訂閱數下並排 ----
+    common_subs = sorted(set.intersection(*(set(v) for v in agg.values())))
+    show = [x for x in common_subs if x > 0][-2:]  # 取共同訂閱數中最大的兩個
+    if len(agg) > 1 and show:
+        groups = sorted(agg)
+        panels = [("p95_all", "寫入延遲 p95 (ms，含失敗回應)"), ("fail_pct", "寫入失敗率 (%)"),
+                  ("throughput", "成功寫入 / 秒"), ("cpu_avg", "有工作的 MN 平均 CPU (%)")]
+        fig, axes = plt.subplots(1, len(panels), figsize=(5 * len(panels), 4.2))
+        width = 0.8 / len(groups)
+        for ax, (key, title) in zip(axes, panels):
+            for gi, g in enumerate(groups):
+                vals = [mean_of(agg[g][x], key) for x in show]
+                xs = np.arange(len(show)) + (gi - (len(groups) - 1) / 2) * width
+                ax.bar(xs, [np.nan_to_num(v[0]) for v in vals], width,
+                       yerr=[np.nan_to_num(v[1]) for v in vals], capsize=3,
+                       color=f"C{sorted(agg).index(g)}", label=g)
+            ax.set_xticks(np.arange(len(show)), [f"{x} 訂閱" for x in show])
+            ax.set_title(title)
+            ax.grid(alpha=0.3, axis="y")
+        axes[0].legend(fontsize=8)
+        fig.tight_layout()
+        fig.savefig(FIG_DIR / "deployment_compare.png", dpi=150)
+        plt.close(fig)
+        print(f"圖：{FIG_DIR / 'deployment_compare.png'}")
+
     # ---- 終端機摘要 ----
     print(f"\n{'group':<12}{'subs':>6}{'runs':>5}{'p50':>9}{'p95':>9}{'p99':>9}"
           f"{'tput':>8}{'fail%':>7}{'ntf_p50':>9}{'cpu':>7}")
