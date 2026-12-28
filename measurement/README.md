@@ -8,7 +8,8 @@
 | `analysis/make_fake_data.py` | 產生假資料，測試 analyze.py 用 |
 | `run_sweep.py` | **自動跑一整組量測**（每個訂閱數 × 每次：開接收端 → 建訂閱 → 寫入 → 等通知收完 → 清掉） |
 | `cpu_monitor.py` | 量測期間記錄各 MN 容器的 CPU / 記憶體 → `results/raw/cpu_<tag>.csv`（約每秒一筆） |
-| `vm_stats.sh` | 放在跑 Docker 的 VM 裡，給 cpu_monitor 開始／取回模式用 |
+| `vm_stats.sh` | 放在跑 Docker 的 VM 裡，給 cpu_monitor 整段記錄模式用 |
+| `subs_http.py` | 直接用 HTTP 建 / 清 B 環境的訂閱（規則同 B 的 subscriptions.py：sub_XXXX、標籤 om2m-perf、分層分配） |
 | `dev_setup.py` | A 自己測試用：在單台 MN 建 AE / DATA / N 個訂閱（正式實驗的資源樹由 B 負責） |
 | `common.py` | 共用設定（讀 `.env`、資源路徑、高精度時鐘） |
 
@@ -21,9 +22,8 @@
 - `MN_URLS`：MN 位址，多台用逗號分隔（多台時寫入會輪流送）；可只寫主機，或寫完整 CSE 路徑（B 的 MN 要寫完整路徑）
 - `DISPATCHER_URL`：B 的 Nginx 分派器（加 `--dispatcher` 時使用）
 - `ORIGINATOR`：寫入用的身分（B 的環境是 `CPERF_WRITER`，Lab 的單台 MN 是 `admin:admin`）
-- `SUBS_SINGLE` / `SUBS_LAYER2` / `SUBS_LAYER4`：在 VM 執行 B 的 subscriptions.py 的指令樣板
-- `STATS_START_CMD` / `STATS_FETCH_CMD`（或 `STATS_CMD`）：CPU 監測。Docker 在 VM 裡時用前者，並先把 `vm_stats.sh` 複製進 VM。
-  **不要**把 `docker stats` 串流經 `VBoxManage guestcontrol` 即時傳回：實測 guest 服務會吃掉 VM 30～60% CPU，MN 失去回應
+- `ADMIN_ORIGINATOR`：subs_http.py 管理訂閱用的身分（VM 裡 MN 設定檔的 adminRequestingEntity）
+- `STATS_START_CMD` / `STATS_FETCH_CMD`（或 `STATS_CMD`）：CPU 監測。Docker 在 VM 裡時用前者，並先把 `vm_stats.sh` 複製進 VM
 - `RECEIVER_PORT`：接收端在本機開的 port
 - `RECEIVER_NU`：訂閱的 nu，要是 **MN 那邊連得到** 的接收端網址
 
@@ -43,16 +43,20 @@ py -3.10 measurement/analysis/analyze.py             # 跑完統計、畫圖
 VirtualBox 已轉送 8291～8294、8300；`.env` 照 `.env.example` 的 B 環境範例填好。
 
 - 一律經過 Nginx（`--dispatcher`），各組條件才一致；基準組就是 Nginx 只開 1 台後端。
-- 訂閱用 B 的 `subscriptions.py` 建（`--subs-cmd env:SUBS_xxx`），**不會**像 dev_setup.py 一樣刪掉 PERF_WRITER。
+- 訂閱用 `--subs-http N` 從量測端直接以 HTTP 建，規則跟 B 的 `subscriptions.py` 一樣，**不會**像 dev_setup.py 一樣刪掉 PERF_WRITER。
+- **量測中不要用 `VBoxManage guestcontrol` 進 VM**（我們踩過的坑）：
+  - 把 `docker stats` 經 guestcontrol 即時傳回 → guest 服務吃掉 VM 30～60% CPU，MN 失去回應
+  - 每輪都進 VM 建訂閱或取 CPU → VM 忙的時候 guest 服務整個停擺，只能重開 VM
+  - 所以訂閱走 HTTP，CPU 一整組只在開始、結束各進 VM 一次（`vm_stats.sh` 在 VM 內記錄）
 - 換組之前在 VM 的 `system/` 切換 Nginx 後端數（N = 1、2、4）：
   `MN_COUNT=N docker compose -f docker-compose.yml -f rr.yml config | sudo docker compose -p om2m-perf -f - up -d --no-deps dispatcher`
 
 ```
 # 基準：Nginx 1 台後端，訂閱全在 mn1
-py -3.10 measurement/run_sweep.py --dispatcher --cpu --prefix single --subs-cmd env:SUBS_SINGLE
-# 分層：Nginx 2 / 4 台後端，訂閱總數平均分給各台（--layered 用來算應收通知數）
-py -3.10 measurement/run_sweep.py --dispatcher --cpu --prefix layer2 --layered 2 --subs-cmd env:SUBS_LAYER2
-py -3.10 measurement/run_sweep.py --dispatcher --cpu --prefix layer4 --layered 4 --subs-cmd env:SUBS_LAYER4
+py -3.10 measurement/run_sweep.py --dispatcher --cpu --prefix single --subs-http 1
+# 分層：Nginx 2 / 4 台後端，訂閱總數平均分給各台
+py -3.10 measurement/run_sweep.py --dispatcher --cpu --prefix layer2 --layered 2 --subs-http 2
+py -3.10 measurement/run_sweep.py --dispatcher --cpu --prefix layer4 --layered 4 --subs-http 4
 py -3.10 measurement/analysis/analyze.py      # 有 single 組時自動當作比較基準
 ```
 

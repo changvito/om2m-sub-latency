@@ -30,7 +30,8 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "receiver"))
 from common import RAW_DIR, env, load_env, now  # noqa: E402
 from receiver import Recorder, make_handler  # noqa: E402
-from cpu_monitor import CpuMonitor  # noqa: E402
+from cpu_monitor import CpuMonitor, CpuSession  # noqa: E402
+import subs_http  # noqa: E402
 from contextlib import nullcontext  # noqa: E402
 
 PY = sys.executable
@@ -43,7 +44,13 @@ def run(args, **kw):
 
 
 def set_subs(n_subs, args):
-    """建立 / 清除訂閱。有 --subs-cmd 就用它（B 的環境），否則用 dev_setup.py（Lab 的單台 MN）。"""
+    """建立 / 清除訂閱。
+    --subs-http N：用 subs_http.py 直接以 HTTP 管理 B 環境的訂閱（建議）
+    --subs-cmd：跑指令樣板（例如進 VM 執行 B 的 subscriptions.py）
+    都沒有：用 dev_setup.py（Lab 的單台 MN）"""
+    if args.subs_http:
+        subs_http.set_subs(n_subs, args.subs_http, layered=bool(args.layered))
+        return
     if args.subs_cmd:
         cmd = args.subs_cmd.format(subs=n_subs, nu=env("RECEIVER_NU").rstrip("/"))
         # 大量訂閱的一輪結束後，MN 還在消化通知，清除訂閱可能逾時：等一下再試
@@ -72,7 +79,7 @@ def layered_share(total, count):
     return {i: share + int(i <= rem) for i in range(1, count + 1)}
 
 
-def one_run(tag, n_subs, conc, args, port):
+def one_run(tag, n_subs, conc, args, port, cpu_session=None):
     out = RAW_DIR / f"notify_{tag}.csv"
     rec = Recorder(out)
     srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(rec))
@@ -85,7 +92,8 @@ def one_run(tag, n_subs, conc, args, port):
     (RAW_DIR / f"meta_{tag}.json").write_text(json.dumps(meta), encoding="utf-8")
     try:
         set_subs(n_subs, args)
-        with CpuMonitor(tag) if args.cpu else nullcontext():
+        t_start = now()
+        with CpuMonitor(tag) if args.cpu and not cpu_session else nullcontext():
             run([HERE / "load_generator" / "load_gen.py", "--tag", tag, "--count", args.count,
                  "--concurrency", conc, "--warmup", args.warmup]
                 + (["--dispatcher"] if args.dispatcher else []))
@@ -93,12 +101,14 @@ def one_run(tag, n_subs, conc, args, port):
         expected = args.count * n_subs // (args.layered or 1)  # 分層時每筆只觸發一台的訂閱
         while rec.count < expected and now() - rec.last < args.drain:
             time.sleep(0.5)
+        if cpu_session:  # CPU 範圍：暖機開始到通知收完
+            cpu_session.mark(tag, t_start, now())
         print(f"  通知：收到 {rec.count} / 應收 {expected}")
     finally:
         srv.shutdown()
         srv.server_close()
         rec.close()
-        if args.subs_cmd:
+        if args.subs_http or args.subs_cmd:
             set_subs(0, args)
         else:
             run([HERE / "dev_setup.py", "--clean"], stdout=subprocess.DEVNULL)
@@ -116,6 +126,8 @@ def main():
     ap.add_argument("--prefix", default="", help="檔名前綴，例如 mn2、rr4")
     ap.add_argument("--cpu", action="store_true", help="量測期間記錄 CPU / 記憶體（需設 STATS_CMD）")
     ap.add_argument("--dispatcher", action="store_true", help="寫入送到 DISPATCHER_URL（RR、分層用）")
+    ap.add_argument("--subs-http", type=int, default=0,
+                    help="用 subs_http.py 在 MN_URLS 的前 N 台建訂閱（B 的環境；配合 --layered 分層）")
     ap.add_argument("--subs-cmd", default=os.environ.get("SUBS_CMD", ""),
                     help="建立訂閱的指令樣板（{subs}、{nu}），或 env:變數名 讀 .env；預設讀 SUBS_CMD")
     ap.add_argument("--skip-existing", action="store_true",
@@ -130,6 +142,19 @@ def main():
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     multi = len(args.concurrency) > 1
+    # Docker 在 VM 裡（有 STATS_START_CMD）：整組只連進 VM 兩次，跑完再依各輪時間切開
+    cpu_session = CpuSession() if args.cpu and env("STATS_START_CMD", "") else None
+    if cpu_session:
+        cpu_session.start()
+    try:
+        sweep(args, port, t0, multi, cpu_session)
+    finally:
+        if cpu_session:
+            cpu_session.finish()
+    print(f"\n全部完成，共 {(time.time() - t0) / 60:.1f} 分鐘。接著執行 analysis/analyze.py")
+
+
+def sweep(args, port, t0, multi, cpu_session):
     for conc in args.concurrency:
         group = "_".join(x for x in (args.prefix, f"c{conc}" if multi else "") if x)
         for n in args.subs:
@@ -138,8 +163,7 @@ def main():
                 if args.skip_existing and (RAW_DIR / f"write_{tag}.csv").exists():
                     continue
                 print(f"\n=== {tag}（已經過 {(time.time() - t0) / 60:.1f} 分鐘）", flush=True)
-                one_run(tag, n, conc, args, port)
-    print(f"\n全部完成，共 {(time.time() - t0) / 60:.1f} 分鐘。接著執行 analysis/analyze.py")
+                one_run(tag, n, conc, args, port, cpu_session)
 
 
 if __name__ == "__main__":
