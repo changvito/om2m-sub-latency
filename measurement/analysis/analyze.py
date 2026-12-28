@@ -208,6 +208,8 @@ def main():
         groups = sorted(agg)
         panels = [("p95_all", "寫入延遲 p95 (ms，含失敗回應)"), ("fail_pct", "寫入失敗率 (%)"),
                   ("throughput", "成功寫入 / 秒"), ("cpu_avg", "有工作的 MN 平均 CPU (%)")]
+        if not any("cpu_avg" in r for r in runs):  # 沒有 CPU 資料就不畫，免得看起來像 0%
+            panels = panels[:-1]
         fig, axes = plt.subplots(1, len(panels), figsize=(5 * len(panels), 4.2))
         width = 0.8 / len(groups)
         for ax, (key, title) in zip(axes, panels):
