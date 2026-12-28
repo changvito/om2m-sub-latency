@@ -5,6 +5,26 @@ Group 5｜Term Project（方向 ③ 效能與擴充性）
 
 提案投影片：[docs/Group5_Proposal_訂閱規模與寫入延遲_RR.pptx](docs/Group5_Proposal_訂閱規模與寫入延遲_RR.pptx)
 
+**期末報告：[docs/final-report.md](docs/final-report.md)**　｜　Demo 流程：[docs/demo.md](docs/demo.md)　｜　量測端：[docs/A-measurement.md](docs/A-measurement.md)　｜　系統端：[docs/B-system.md](docs/B-system.md)
+
+## 結論
+
+- **Q1**：寫入延遲隨訂閱數大致線性上升，單一 MN 的 p95 從 0 訂閱的 14 ms 增加到 50 訂閱的 135 ms；超過 50 個訂閱開始大量 HTTP 500，100 訂閱時失敗 95%，500 訂閱時全部失敗。
+- **Q2**：瓶頸在送通知。失敗來自 OM2M `CoreExecutor` 執行緒池（上限 50）拒絕通知工作；OM2M 先寫入 cin 才送通知，所以回 500 的寫入其實已經存進資料庫。Lab 8 不支援 enc 過濾，無法直接拆開比對成本。
+- **Q3**：
+  - 分層部署能消除失敗、提高吞吐量：4 台 MN 在 100 訂閱時失敗率 95%→0%，吞吐量 27 倍。但 500 訂閱時每台仍超過上限。
+  - Round Robin 在並行 8 時，成功率從 43% 提高到 98%，吞吐量只有 1.25 倍。
+  - 兩者都受限於所有 MN 共用 2 vCPU。
+
+![部署比較](results/figures/deployment_compare.png)
+
+| 提案的成功標準 | 結果 |
+|---|---|
+| 0→500 訂閱延遲曲線（含誤差範圍） | ✅ |
+| enc 比較分辨瓶頸 | ⚠️ Lab 8 不支援，改用執行緒池日誌與通知數佐證 |
+| 分層：500 訂閱時 p95 降低 ≥ 30% | ❌ 500 訂閱各組皆失敗（50 / 100 訂閱時降 36～56%，重複實驗只降 7～10%） |
+| RR：吞吐量近線性成長 | ❌ 1.25 倍 |
+
 ## 要回答的問題
 
 - Q1 訂閱數增加，寫入延遲怎麼成長？
