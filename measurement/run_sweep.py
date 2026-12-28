@@ -46,11 +46,15 @@ def set_subs(n_subs, args):
     """建立 / 清除訂閱。有 --subs-cmd 就用它（B 的環境），否則用 dev_setup.py（Lab 的單台 MN）。"""
     if args.subs_cmd:
         cmd = args.subs_cmd.format(subs=n_subs, nu=env("RECEIVER_NU").rstrip("/"))
-        r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace")
-        if r.returncode != 0:
-            raise SystemExit(f"訂閱指令失敗（{n_subs}）：\n{(r.stdout + r.stderr)[-1200:]}")
-        return
+        # 大量訂閱的一輪結束後，MN 還在消化通知，清除訂閱可能逾時：等一下再試
+        for attempt in range(1, 4):
+            r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
+            if r.returncode == 0:
+                return
+            print(f"  訂閱指令失敗（{n_subs}），第 {attempt} 次，30 秒後重試", flush=True)
+            time.sleep(30)
+        raise SystemExit(f"訂閱指令失敗（{n_subs}）：\n{(r.stdout + r.stderr)[-1200:]}")
     run([HERE / "dev_setup.py", "--clean"], stdout=subprocess.DEVNULL)
     if n_subs:
         r = subprocess.run([PY, HERE / "dev_setup.py", "--subs", str(n_subs)],
@@ -114,6 +118,8 @@ def main():
     ap.add_argument("--dispatcher", action="store_true", help="寫入送到 DISPATCHER_URL（RR、分層用）")
     ap.add_argument("--subs-cmd", default=os.environ.get("SUBS_CMD", ""),
                     help="建立訂閱的指令樣板（{subs}、{nu}），或 env:變數名 讀 .env；預設讀 SUBS_CMD")
+    ap.add_argument("--skip-existing", action="store_true",
+                    help="results/raw 已有 write_<tag>.csv 的輪次就跳過（中斷後接著跑）")
     ap.add_argument("--layered", type=int, default=0,
                     help="分層部署的 MN 數（訂閱總數平均分給各台），用來算應收通知數")
     args = ap.parse_args()
@@ -129,6 +135,8 @@ def main():
         for n in args.subs:
             for i in range(1, args.runs + 1):
                 tag = f"{group + '_' if group else ''}subs{n}_run{i}"
+                if args.skip_existing and (RAW_DIR / f"write_{tag}.csv").exists():
+                    continue
                 print(f"\n=== {tag}（已經過 {(time.time() - t0) / 60:.1f} 分鐘）", flush=True)
                 one_run(tag, n, conc, args, port)
     print(f"\n全部完成，共 {(time.time() - t0) / 60:.1f} 分鐘。接著執行 analysis/analyze.py")
