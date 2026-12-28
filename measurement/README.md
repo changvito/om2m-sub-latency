@@ -7,7 +7,8 @@
 | `analysis/analyze.py` | 算 p50 / p95 / p99、吞吐量、通知延遲、CPU、分派均勻度；跟基準組比較 → `results/summary.csv`、`results/comparison.csv`、`results/figures/` |
 | `analysis/make_fake_data.py` | 產生假資料，測試 analyze.py 用 |
 | `run_sweep.py` | **自動跑一整組量測**（每個訂閱數 × 每次：開接收端 → 建訂閱 → 寫入 → 等通知收完 → 清掉） |
-| `cpu_monitor.py` | 量測期間記錄各 MN 容器的 CPU / 記憶體 → `results/raw/cpu_<tag>.csv`（串流模式約每秒一筆） |
+| `cpu_monitor.py` | 量測期間記錄各 MN 容器的 CPU / 記憶體 → `results/raw/cpu_<tag>.csv`（約每秒一筆） |
+| `vm_stats.sh` | 放在跑 Docker 的 VM 裡，給 cpu_monitor 開始／取回模式用 |
 | `dev_setup.py` | A 自己測試用：在單台 MN 建 AE / DATA / N 個訂閱（正式實驗的資源樹由 B 負責） |
 | `common.py` | 共用設定（讀 `.env`、資源路徑、高精度時鐘） |
 
@@ -21,7 +22,8 @@
 - `DISPATCHER_URL`：B 的 Nginx 分派器（加 `--dispatcher` 時使用）
 - `ORIGINATOR`：寫入用的身分（B 的環境是 `CPERF_WRITER`，Lab 的單台 MN 是 `admin:admin`）
 - `SUBS_SINGLE` / `SUBS_LAYER2` / `SUBS_LAYER4`：在 VM 執行 B 的 subscriptions.py 的指令樣板
-- `STATS_STREAM_CMD` / `STATS_STOP_CMD`（或 `STATS_CMD`）：CPU 監測
+- `STATS_START_CMD` / `STATS_FETCH_CMD`（或 `STATS_CMD`）：CPU 監測。Docker 在 VM 裡時用前者，並先把 `vm_stats.sh` 複製進 VM。
+  **不要**把 `docker stats` 串流經 `VBoxManage guestcontrol` 即時傳回：實測 guest 服務會吃掉 VM 30～60% CPU，MN 失去回應
 - `RECEIVER_PORT`：接收端在本機開的 port
 - `RECEIVER_NU`：訂閱的 nu，要是 **MN 那邊連得到** 的接收端網址
 

@@ -39,14 +39,18 @@ def sample(cmd):
 
 
 class CpuMonitor:
-    """有 STATS_STREAM_CMD 就用串流模式（docker stats 不加 --no-stream，約每秒一筆），
-    否則每 interval 秒跑一次 STATS_CMD。遠端執行時每次呼叫要好幾秒，串流模式取樣才夠密。"""
+    """兩種模式：
+    - 開始／取回（STATS_START_CMD + STATS_FETCH_CMD，建議）：在跑 Docker 的機器上背景記錄到檔案
+      （measurement/vm_stats.sh），結束時一次取回。量測中不經過遠端連線，不會拖慢被量的系統。
+      曾試過把 docker stats 串流經 VBoxManage guestcontrol 即時傳回，VM 的 guest 服務因此吃掉
+      30～60% CPU、MN 失去回應，所以不提供這種做法。
+    - 輪詢（STATS_CMD）：每 interval 秒跑一次。適合 Docker 就在本機的情況。"""
 
     def __init__(self, tag, interval=2.0):
-        self.stream_cmd = env("STATS_STREAM_CMD", "")
-        self.stop_cmd = env("STATS_STOP_CMD", "")
-        self.cmd = "" if self.stream_cmd else env("STATS_CMD")
-        self.proc = None
+        self.start_cmd = env("STATS_START_CMD", "")
+        self.fetch_cmd = env("STATS_FETCH_CMD", "") if self.start_cmd else ""
+        self.cmd = "" if self.start_cmd else env("STATS_CMD")
+        self.t0 = None
         self.interval = interval
         self.path = RAW_DIR / f"cpu_{tag}.csv"
         self.stop_evt = threading.Event()
@@ -57,19 +61,6 @@ class CpuMonitor:
         with open(self.path, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["t", "container", "cpu_pct", "mem_mib"])
-            if self.stream_cmd:
-                self.proc = subprocess.Popen(self.stream_cmd, shell=True, stdout=subprocess.PIPE,
-                                             stderr=subprocess.DEVNULL, text=True,
-                                             encoding="utf-8", errors="replace")
-                for line in self.proc.stdout:
-                    if self.stop_evt.is_set():
-                        break
-                    r = parse(line)
-                    if r:
-                        w.writerow([f"{now():.3f}", r[0], f"{r[1]:.2f}", f"{r[2]:.1f}"])
-                        self.samples += 1
-                f.flush()
-                return
             while not self.stop_evt.is_set():
                 t = now()
                 try:
@@ -83,16 +74,31 @@ class CpuMonitor:
 
     def __enter__(self):
         RAW_DIR.mkdir(parents=True, exist_ok=True)
-        self.thread.start()
+        if self.start_cmd:
+            subprocess.run(self.start_cmd, shell=True, capture_output=True, timeout=120)
+            self.t0 = now()
+        else:
+            self.thread.start()
         return self
 
     def __exit__(self, *exc):
         self.stop_evt.set()
-        if self.proc:
-            self.proc.kill()
-            if self.stop_cmd:  # 遠端的 docker stats 不會跟著本機程序結束，要另外停
-                subprocess.run(self.stop_cmd, shell=True, capture_output=True, timeout=60)
-        self.thread.join(timeout=35)
+        if not self.start_cmd:
+            self.thread.join(timeout=35)
+            return
+        out = subprocess.run(self.fetch_cmd, shell=True, capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=120).stdout
+        with open(self.path, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["t", "container", "cpu_pct", "mem_mib"])
+            frame = -1
+            for line in out.splitlines():
+                if "\x1b[2J" in line:  # docker stats 每刷新一次（約 1 秒）印一次清畫面碼
+                    frame += 1
+                r = parse(line)
+                if r:
+                    w.writerow([f"{self.t0 + max(frame, 0):.3f}", r[0], f"{r[1]:.2f}", f"{r[2]:.1f}"])
+                    self.samples += 1
 
 
 def main():
