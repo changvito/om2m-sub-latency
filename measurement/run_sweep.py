@@ -96,7 +96,9 @@ def one_run(tag, n_subs, conc, args, port, cpu_session=None):
         with CpuMonitor(tag) if args.cpu and not cpu_session else nullcontext():
             run([HERE / "load_generator" / "load_gen.py", "--tag", tag, "--count", args.count,
                  "--concurrency", conc, "--warmup", args.warmup]
-                + (["--dispatcher"] if args.dispatcher else []))
+                + (["--dispatcher"] if args.dispatcher else [])
+                # 不經 Nginx 時，只輪流寫有建訂閱的那幾台
+                + ([] if args.dispatcher or not args.subs_http else ["--mns", args.subs_http]))
         # 等通知收完：連續 args.drain 秒沒有新通知，或已收到應收的數量
         expected = args.count * n_subs // (args.layered or 1)  # 分層時每筆只觸發一台的訂閱
         while rec.count < expected and now() - rec.last < args.drain:

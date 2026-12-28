@@ -54,9 +54,10 @@ def main():
     ap.add_argument("--warmup", type=int, default=100, help="暖機筆數（不記錄）")
     ap.add_argument("--size", type=int, default=64, help="cin 內容長度（字元）")
     ap.add_argument("--dispatcher", action="store_true", help="全部送到 DISPATCHER_URL")
+    ap.add_argument("--mns", type=int, default=0, help="只輪流寫 MN_URLS 的前 N 台（0 = 全部）")
     args = ap.parse_args()
 
-    targets = [env("DISPATCHER_URL").rstrip("/")] if args.dispatcher else mn_urls()
+    targets = [env("DISPATCHER_URL").rstrip("/")] if args.dispatcher else mn_urls()[:args.mns or None]
     rr = itertools.cycle(targets)
 
     if args.warmup:
