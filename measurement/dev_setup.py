@@ -14,7 +14,7 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import AE_NAME, CNT_NAME, CSE_PATH, data_url, env, headers, mn_urls, sub_name  # noqa: E402
+from common import AE_NAME, CNT_NAME, cse_url, data_url, env, headers, mn_urls, sub_name  # noqa: E402
 
 
 def post(url, ty, body):
@@ -29,7 +29,7 @@ def post(url, ty, body):
 
 
 def setup(mn, n_subs, nu):
-    cse = f"{mn}{CSE_PATH}"
+    cse = cse_url(mn)
     post(cse, 2, {"m2m:ae": {"rn": AE_NAME, "api": "perf.writer", "rr": False}})
     post(f"{cse}/{AE_NAME}", 3, {"m2m:cnt": {"rn": CNT_NAME, "mni": 100}})
     for i in range(1, n_subs + 1):
@@ -38,8 +38,8 @@ def setup(mn, n_subs, nu):
 
 
 def clean(mn):
-    r = requests.delete(f"{mn}{CSE_PATH}/{AE_NAME}", headers=headers(), timeout=10)
-    print(f"  {r.status_code} 刪除 {mn}{CSE_PATH}/{AE_NAME}")
+    r = requests.delete(f"{cse_url(mn)}/{AE_NAME}", headers=headers(), timeout=10)
+    print(f"  {r.status_code} 刪除 {cse_url(mn)}/{AE_NAME}")
 
 
 def main():

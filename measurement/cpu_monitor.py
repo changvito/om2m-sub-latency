@@ -23,23 +23,30 @@ from common import RAW_DIR, env, now  # noqa: E402
 UNITS = {"B": 1 / 2**20, "KiB": 1 / 1024, "kB": 1 / 1024, "MiB": 1, "MB": 1,
          "GiB": 1024, "GB": 1024}
 LINE = re.compile(r"^([\w.-]+),([\d.]+)%,([\d.]+)\s*([A-Za-z]+)")
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")  # docker stats 串流模式每次刷新前的清畫面碼
+
+
+def parse(line):
+    m = LINE.match(ANSI.sub("", line).strip())
+    return (m[1], float(m[2]), float(m[3]) * UNITS.get(m[4], 1)) if m else None
 
 
 def sample(cmd):
     """跑一次 STATS_CMD，回傳 [(容器名, CPU%, 記憶體 MiB), ...]"""
     out = subprocess.run(cmd, shell=True, capture_output=True, text=True,
                          encoding="utf-8", errors="replace", timeout=30).stdout
-    rows = []
-    for line in out.splitlines():
-        m = LINE.match(line.strip())
-        if m:
-            rows.append((m[1], float(m[2]), float(m[3]) * UNITS.get(m[4], 1)))
-    return rows
+    return [r for r in map(parse, out.splitlines()) if r]
 
 
 class CpuMonitor:
+    """有 STATS_STREAM_CMD 就用串流模式（docker stats 不加 --no-stream，約每秒一筆），
+    否則每 interval 秒跑一次 STATS_CMD。遠端執行時每次呼叫要好幾秒，串流模式取樣才夠密。"""
+
     def __init__(self, tag, interval=2.0):
-        self.cmd = env("STATS_CMD")
+        self.stream_cmd = env("STATS_STREAM_CMD", "")
+        self.stop_cmd = env("STATS_STOP_CMD", "")
+        self.cmd = "" if self.stream_cmd else env("STATS_CMD")
+        self.proc = None
         self.interval = interval
         self.path = RAW_DIR / f"cpu_{tag}.csv"
         self.stop_evt = threading.Event()
@@ -50,6 +57,19 @@ class CpuMonitor:
         with open(self.path, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["t", "container", "cpu_pct", "mem_mib"])
+            if self.stream_cmd:
+                self.proc = subprocess.Popen(self.stream_cmd, shell=True, stdout=subprocess.PIPE,
+                                             stderr=subprocess.DEVNULL, text=True,
+                                             encoding="utf-8", errors="replace")
+                for line in self.proc.stdout:
+                    if self.stop_evt.is_set():
+                        break
+                    r = parse(line)
+                    if r:
+                        w.writerow([f"{now():.3f}", r[0], f"{r[1]:.2f}", f"{r[2]:.1f}"])
+                        self.samples += 1
+                f.flush()
+                return
             while not self.stop_evt.is_set():
                 t = now()
                 try:
@@ -68,6 +88,10 @@ class CpuMonitor:
 
     def __exit__(self, *exc):
         self.stop_evt.set()
+        if self.proc:
+            self.proc.kill()
+            if self.stop_cmd:  # 遠端的 docker stats 不會跟著本機程序結束，要另外停
+                subprocess.run(self.stop_cmd, shell=True, capture_output=True, timeout=60)
         self.thread.join(timeout=35)
 
 

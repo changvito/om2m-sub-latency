@@ -6,9 +6,17 @@
     py -3.10 measurement/run_sweep.py --prefix mn2                     # 檔名加前綴，區分部署方式
     py -3.10 measurement/run_sweep.py --subs 100 --concurrency 1 2 4 8 # 並行寫入壓測（組別 c1、c2…）
     py -3.10 measurement/run_sweep.py --cpu                            # 同時記錄 MN 的 CPU / 記憶體
+
+在 B 的環境（多台 MN + Nginx）用 --subs-cmd 改用 B 的 subscriptions.py 管訂閱，
+不會動到 B 建的 PERF_WRITER / ACP。{subs}、{nu} 會被換成訂閱數與接收端網址：
+    py -3.10 measurement/run_sweep.py --dispatcher --prefix layer4 --layered 4 \
+        --subs-cmd env:SUBS_LAYER4
+SUBS_LAYER4 等樣板寫在 .env（範例見 .env.example），內容是在 VM 執行
+python3 scripts/subscriptions.py --count 4 --subs {subs} --layered --nu {nu}
 跑完再執行 analysis/analyze.py 統計、畫圖。
 """
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -20,17 +28,44 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "receiver"))
-from common import RAW_DIR, env, now  # noqa: E402
+from common import RAW_DIR, env, load_env, now  # noqa: E402
 from receiver import Recorder, make_handler  # noqa: E402
 from cpu_monitor import CpuMonitor  # noqa: E402
 from contextlib import nullcontext  # noqa: E402
 
 PY = sys.executable
+load_env()  # 先讀 .env，參數預設值（SUBS_CMD 等）才讀得到
 os.environ["PYTHONUTF8"] = "1"  # 子程式輸出中文用 UTF-8，才讀得到「失敗」
 
 
 def run(args, **kw):
     subprocess.run([PY, *map(str, args)], check=True, **kw)
+
+
+def set_subs(n_subs, args):
+    """建立 / 清除訂閱。有 --subs-cmd 就用它（B 的環境），否則用 dev_setup.py（Lab 的單台 MN）。"""
+    if args.subs_cmd:
+        cmd = args.subs_cmd.format(subs=n_subs, nu=env("RECEIVER_NU").rstrip("/"))
+        r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+        if r.returncode != 0:
+            raise SystemExit(f"訂閱指令失敗（{n_subs}）：\n{(r.stdout + r.stderr)[-1200:]}")
+        return
+    run([HERE / "dev_setup.py", "--clean"], stdout=subprocess.DEVNULL)
+    if n_subs:
+        r = subprocess.run([PY, HERE / "dev_setup.py", "--subs", str(n_subs)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        fails = r.stdout.count("失敗")
+        if fails:
+            raise SystemExit(f"建立訂閱有 {fails} 個失敗：\n{r.stdout[-800:]}")
+    else:
+        run([HERE / "dev_setup.py", "--subs", 0], stdout=subprocess.DEVNULL)
+
+
+def layered_share(total, count):
+    """跟 B 的 subscriptions.py --layered 一樣的分法：前面幾台多分 1 個。"""
+    share, rem = divmod(total, count)
+    return {i: share + int(i <= rem) for i in range(1, count + 1)}
 
 
 def one_run(tag, n_subs, conc, args, port):
@@ -39,22 +74,19 @@ def one_run(tag, n_subs, conc, args, port):
     srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(rec))
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
+    # 記錄這次的部署方式，analyze.py 用來算「應收通知數」
+    meta = {"subs_total": n_subs, "concurrency": conc, "dispatcher": args.dispatcher}
+    if args.layered:
+        meta["subs_per_mn"] = layered_share(n_subs, args.layered)
+    (RAW_DIR / f"meta_{tag}.json").write_text(json.dumps(meta), encoding="utf-8")
     try:
-        run([HERE / "dev_setup.py", "--clean"], stdout=subprocess.DEVNULL)
-        if n_subs:
-            r = subprocess.run([PY, HERE / "dev_setup.py", "--subs", str(n_subs)],
-                               capture_output=True, text=True, encoding="utf-8", errors="replace")
-            fails = r.stdout.count("失敗")
-            if fails:
-                raise SystemExit(f"建立訂閱有 {fails} 個失敗：\n{r.stdout[-800:]}")
-        else:
-            run([HERE / "dev_setup.py", "--subs", 0], stdout=subprocess.DEVNULL)
+        set_subs(n_subs, args)
         with CpuMonitor(tag) if args.cpu else nullcontext():
             run([HERE / "load_generator" / "load_gen.py", "--tag", tag, "--count", args.count,
                  "--concurrency", conc, "--warmup", args.warmup]
                 + (["--dispatcher"] if args.dispatcher else []))
         # 等通知收完：連續 args.drain 秒沒有新通知，或已收到應收的數量
-        expected = args.count * n_subs
+        expected = args.count * n_subs // (args.layered or 1)  # 分層時每筆只觸發一台的訂閱
         while rec.count < expected and now() - rec.last < args.drain:
             time.sleep(0.5)
         print(f"  通知：收到 {rec.count} / 應收 {expected}")
@@ -62,7 +94,10 @@ def one_run(tag, n_subs, conc, args, port):
         srv.shutdown()
         srv.server_close()
         rec.close()
-        run([HERE / "dev_setup.py", "--clean"], stdout=subprocess.DEVNULL)
+        if args.subs_cmd:
+            set_subs(0, args)
+        else:
+            run([HERE / "dev_setup.py", "--clean"], stdout=subprocess.DEVNULL)
 
 
 def main():
@@ -76,8 +111,14 @@ def main():
     ap.add_argument("--drain", type=float, default=10, help="幾秒沒新通知就當作收完")
     ap.add_argument("--prefix", default="", help="檔名前綴，例如 mn2、rr4")
     ap.add_argument("--cpu", action="store_true", help="量測期間記錄 CPU / 記憶體（需設 STATS_CMD）")
-    ap.add_argument("--dispatcher", action="store_true", help="寫入送到 DISPATCHER_URL（RR 用）")
+    ap.add_argument("--dispatcher", action="store_true", help="寫入送到 DISPATCHER_URL（RR、分層用）")
+    ap.add_argument("--subs-cmd", default=os.environ.get("SUBS_CMD", ""),
+                    help="建立訂閱的指令樣板（{subs}、{nu}），或 env:變數名 讀 .env；預設讀 SUBS_CMD")
+    ap.add_argument("--layered", type=int, default=0,
+                    help="分層部署的 MN 數（訂閱總數平均分給各台），用來算應收通知數")
     args = ap.parse_args()
+    if args.subs_cmd.startswith("env:"):  # 例如 env:SUBS_LAYER4 → 讀 .env 裡的樣板，避免命令列引號問題
+        args.subs_cmd = env(args.subs_cmd[4:])
 
     port = int(env("RECEIVER_PORT", "9000"))
     RAW_DIR.mkdir(parents=True, exist_ok=True)

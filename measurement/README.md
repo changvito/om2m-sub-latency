@@ -7,7 +7,7 @@
 | `analysis/analyze.py` | 算 p50 / p95 / p99、吞吐量、通知延遲、CPU、分派均勻度；跟基準組比較 → `results/summary.csv`、`results/comparison.csv`、`results/figures/` |
 | `analysis/make_fake_data.py` | 產生假資料，測試 analyze.py 用 |
 | `run_sweep.py` | **自動跑一整組量測**（每個訂閱數 × 每次：開接收端 → 建訂閱 → 寫入 → 等通知收完 → 清掉） |
-| `cpu_monitor.py` | 量測期間定時記錄各 MN 容器的 CPU / 記憶體 → `results/raw/cpu_<tag>.csv` |
+| `cpu_monitor.py` | 量測期間記錄各 MN 容器的 CPU / 記憶體 → `results/raw/cpu_<tag>.csv`（串流模式約每秒一筆） |
 | `dev_setup.py` | A 自己測試用：在單台 MN 建 AE / DATA / N 個訂閱（正式實驗的資源樹由 B 負責） |
 | `common.py` | 共用設定（讀 `.env`、資源路徑、高精度時鐘） |
 
@@ -17,9 +17,11 @@
 
 複製根目錄的 `.env.example` 成 `.env`，A 會用到：
 
-- `MN_URLS`：MN 位址，多台用逗號分隔（多台時寫入會輪流送）
+- `MN_URLS`：MN 位址，多台用逗號分隔（多台時寫入會輪流送）；可只寫主機，或寫完整 CSE 路徑（B 的 MN 要寫完整路徑）
 - `DISPATCHER_URL`：B 的 Nginx 分派器（加 `--dispatcher` 時使用）
-- `ORIGINATOR`：寫入用的身分（B 的 ACP 做好後改成 PERF_WRITER 的身分）
+- `ORIGINATOR`：寫入用的身分（B 的環境是 `CPERF_WRITER`，Lab 的單台 MN 是 `admin:admin`）
+- `SUBS_SINGLE` / `SUBS_LAYER2` / `SUBS_LAYER4`：在 VM 執行 B 的 subscriptions.py 的指令樣板
+- `STATS_STREAM_CMD` / `STATS_STOP_CMD`（或 `STATS_CMD`）：CPU 監測
 - `RECEIVER_PORT`：接收端在本機開的 port
 - `RECEIVER_NU`：訂閱的 nu，要是 **MN 那邊連得到** 的接收端網址
 
@@ -32,6 +34,28 @@ py -3.10 measurement/run_sweep.py --subs 100 --concurrency 1 2 4 8   # 並行寫
 py -3.10 measurement/run_sweep.py --prefix rr4 --dispatcher --cpu    # RR：送給 Nginx，同時記錄 CPU
 py -3.10 measurement/analysis/analyze.py             # 跑完統計、畫圖
 ```
+
+## 在 B 的環境量測（多台 MN + Nginx）
+
+前提：VM 裡已照 `system/README.md` 開好 4 台 MN、跑過 `setup_tree.py`、Nginx 分派器在跑，
+VirtualBox 已轉送 8291～8294、8300；`.env` 照 `.env.example` 的 B 環境範例填好。
+
+- 一律經過 Nginx（`--dispatcher`），各組條件才一致；基準組就是 Nginx 只開 1 台後端。
+- 訂閱用 B 的 `subscriptions.py` 建（`--subs-cmd env:SUBS_xxx`），**不會**像 dev_setup.py 一樣刪掉 PERF_WRITER。
+- 換組之前在 VM 的 `system/` 切換 Nginx 後端數（N = 1、2、4）：
+  `MN_COUNT=N docker compose -f docker-compose.yml -f rr.yml config | sudo docker compose -p om2m-perf -f - up -d --no-deps dispatcher`
+
+```
+# 基準：Nginx 1 台後端，訂閱全在 mn1
+py -3.10 measurement/run_sweep.py --dispatcher --cpu --prefix single --subs-cmd env:SUBS_SINGLE
+# 分層：Nginx 2 / 4 台後端，訂閱總數平均分給各台（--layered 用來算應收通知數）
+py -3.10 measurement/run_sweep.py --dispatcher --cpu --prefix layer2 --layered 2 --subs-cmd env:SUBS_LAYER2
+py -3.10 measurement/run_sweep.py --dispatcher --cpu --prefix layer4 --layered 4 --subs-cmd env:SUBS_LAYER4
+py -3.10 measurement/analysis/analyze.py      # 有 single 組時自動當作比較基準
+```
+
+每次量測會多存一個 `meta_<tag>.json`，記錄部署方式；分層時 analyze.py 依 `X-Upstream`
+找出每筆寫入實際送到哪台 MN，用那台的訂閱數算應收通知數。
 
 ## 手動跑一次量測的流程（以 100 個訂閱、第 1 次為例）
 
@@ -62,9 +86,8 @@ py -3.10 measurement/analysis/analyze.py
 
 ## 需要 B 配合的地方
 
-- **分派均勻度**：經過 Nginx 時 A 看不到是哪台 MN 處理的，需要 Nginx 在回應加上
-  `add_header X-Upstream $upstream_addr always;`，load_gen.py 會自動記錄到 `upstream` 欄位。
-- **CPU 監測**：MN 容器名稱要能從 `docker stats` 看出是哪台（例如 mn1、mn2…）。
+- **分派均勻度**：B 的 Nginx 已在回應加上 `X-Upstream`，load_gen.py 會記錄到 `upstream` 欄位。
+- **CPU 監測**：MN 容器名稱要能從 `docker stats` 看出是哪台（B 的是 `om2m-perf-mn<i>-1`）。analyze.py 只平均有分到寫入的 MN。
 
 ## 注意
 

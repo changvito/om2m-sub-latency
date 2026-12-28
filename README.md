@@ -30,12 +30,19 @@ results/             raw/（原始 CSV，不進 git）  figures/（圖表）
 
 ## 介面約定（A 與 B 對接的地方）
 
-B 建好環境後，A 的程式只依賴下面這些，改動時請先在 issue 講一聲：
+A 的程式只依賴下面這些，改動時請先在 issue 講一聲：
 
-- 資源路徑：`/<mn-cse>/<mn-name>/PERF_WRITER/DATA`
-- 訂閱名稱：`sub_0001` … `sub_0500`，`nu` 指向 A 的接收端
-- AE / ACP：`PERF_WRITER` + `PERF_ACP`（不用 admin:admin）
-- 各 MN 與 Nginx 分派器的位址、port：寫在 `.env`（範本見 `.env.example`）
+| 項目 | 實際值（B 的環境） |
+|---|---|
+| 第 i 台 MN（i = 1～4） | `http://<vm>:829i/~/perf-mn<i>/perf-name<i>` |
+| Nginx 分派器 | `http://<vm>:8300/~/mn-cse/mn-name/PERF_WRITER/DATA`（只開放這個路徑） |
+| 資源樹 | `PERF_ACP`、`PERF_WRITER`（AE）、`DATA`（cnt，mni=100） |
+| 寫入身分 | `CPERF_WRITER`（ACP 只給 CREATE，不用 admin:admin） |
+| 訂閱 | `sub_0001` … `sub_0500`，標籤 `om2m-perf`，`nu` = 接收端網址 + `/sub_XXXX` |
+| 實際處理的 MN | 經 Nginx 時看回應標頭 `X-Upstream`（`…:829i` 就是第 i 台） |
+| CPU 監測的容器名稱 | `om2m-perf-mn<i>-1` |
+
+位址、身分、在 VM 執行 B 腳本的指令都寫在 `.env`（範本見 `.env.example`）。
 
 ## 協作流程
 
