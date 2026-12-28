@@ -8,7 +8,8 @@
 | `analysis/make_fake_data.py` | 產生假資料，測試 analyze.py 用 |
 | `run_sweep.py` | **自動跑一整組量測**（每個訂閱數 × 每次：開接收端 → 建訂閱 → 寫入 → 等通知收完 → 清掉） |
 | `cpu_monitor.py` | 量測期間記錄各 MN 容器的 CPU / 記憶體 → `results/raw/cpu_<tag>.csv`（約每秒一筆） |
-| `vm_stats.sh` | 放在跑 Docker 的 VM 裡，給 cpu_monitor 整段記錄模式用 |
+| `vm_stats_server.py` | 放在跑 Docker 的 VM 裡執行，用 HTTP 提供最新的 docker stats，cpu_monitor 以 `STATS_CMD=curl ...` 輪詢（建議用這個） |
+| `vm_stats.sh` | 舊方式：給 cpu_monitor 整段記錄模式用（要經 guestcontrol） |
 | `subs_http.py` | 直接用 HTTP 建 / 清 B 環境的訂閱（規則同 B 的 subscriptions.py：sub_XXXX、標籤 om2m-perf、分層分配） |
 | `dev_setup.py` | A 自己測試用：在單台 MN 建 AE / DATA / N 個訂閱（正式實驗的資源樹由 B 負責） |
 | `common.py` | 共用設定（讀 `.env`、資源路徑、高精度時鐘） |
@@ -47,7 +48,7 @@ VirtualBox 已轉送 8291～8294、8300；`.env` 照 `.env.example` 的 B 環境
 - **量測中不要用 `VBoxManage guestcontrol` 進 VM**（我們踩過的坑）：
   - 把 `docker stats` 經 guestcontrol 即時傳回 → guest 服務吃掉 VM 30～60% CPU，MN 失去回應
   - 每輪都進 VM 建訂閱或取 CPU → VM 忙的時候 guest 服務整個停擺，只能重開 VM
-  - 所以訂閱走 HTTP，CPU 一整組只在開始、結束各進 VM 一次（`vm_stats.sh` 在 VM 內記錄）
+  - 所以訂閱走 HTTP；CPU 改由 VM 內的 `vm_stats_server.py` 提供，主機用 HTTP 輪詢，完全不經 guestcontrol
 - 換組之前在 VM 的 `system/` 切換 Nginx 後端數（N = 1、2、4）：
   `MN_COUNT=N docker compose -f docker-compose.yml -f rr.yml config | sudo docker compose -p om2m-perf -f - up -d --no-deps dispatcher`
 
