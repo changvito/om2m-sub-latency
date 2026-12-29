@@ -1,80 +1,45 @@
 # Demo 流程（約 8 分鐘）
 
-現場用 20 秒的實際對照，展示「1 台 MN 撐不住 50 個訂閱，分層成 4 台就不會失敗」，其餘用圖表說明。結論和數據來源見 [final-report.md](final-report.md)。
+不做現場操作，全部用事先跑好的結果和圖表說明，避免 VM 或網路臨時出問題。結論和數據來源見 [final-report.md](final-report.md)。
 
-## Demo 前（提早 15 分鐘）
+## Demo 前
 
-**1. 開 VM，啟動 IN 和 4 台 MN**（VM 終端機）
-
-```bash
-cd ~/org.eclipse.om2m/org.eclipse.om2m.site.in-cse/target/products/in-cse/linux/gtk/x86_64
-sudo systemd-run --unit=om2m-in --uid=om2m --working-directory=$PWD /bin/bash -c "tail -f /dev/null | sh start.sh"
-cd ~/om2m-sub-latency/system && sudo docker compose --profile four up -d
-```
-
-如果出現 `Unit om2m-in.service already exists`，先執行 `sudo systemctl reset-failed om2m-in`，再重打第二行。
-
-**2. 確認都正常**（Windows，專案根目錄；`.env` 要是 B 環境的設定）
-
-```bash
-for n in 1 2 3 4; do curl -s -o /dev/null -w "mn$n %{http_code}\n" -H "X-M2M-Origin: admin:admin" http://127.0.0.1:829$n/~/perf-mn$n/perf-name$n/PERF_WRITER/DATA; done
-```
-
-4 台都回 200 才算好。MN 剛啟動要等 30～60 秒。
-
-**3. 先預跑一次下方的現場對照**，讓 JVM 暖機，也順便確認沒問題。
-
-**4. 準備好要開的畫面**：
-- 簡報或 `docs/final-report.md`
-- `results/figures/` 裡的四張圖
-- Windows 終端機，停在專案根目錄
+不需要開 VM。準備好要開的畫面：
+- 簡報 `docs/Group5_Final_訂閱規模與寫入延遲.pptx`（每頁的講者備註就是講稿）
+- 備用：`docs/final-report.md`，以及 `results/figures/` 裡的圖（`latency_vs_subs.png`、`deployment_compare.png`、`cpu_vs_subs.png`、`rr-comparison.png`、`pool_compare.png`）
+- 選用：如果想讓大家看到工具實際在跑，可以事先錄一段終端機畫面（Win+Alt+R），Demo 時直接播放，不要現場執行
 
 ## 流程
 
-簡報：`docs/Group5_Final_訂閱規模與寫入延遲.pptx`（每頁的講者備註就是講稿）。
-
 | 時間 | 內容 | 畫面 |
 |---|---|---|
-| 0:00–1:00 | **問題**：Lab 每個 container 只有 2～3 個訂閱，真實系統有數百個。訂閱多了，寫入端會不會被拖垮？三個問題 Q1～Q3 | 簡報 |
-| 1:00–2:30 | **架構**：IN + 4 台 MN（docker compose）、Nginx RR、負載產生器、接收端；三種部署的差別（切訂閱 vs 切寫入） | 報告第 2 節的架構圖和表 |
-| 2:30–4:00 | **現場對照**（下節），邊跑邊講：同樣 50 個訂閱、50 筆寫入 | 終端機 |
-| 4:00–5:30 | **Q1、Q2**：延遲隨訂閱數線性上升，到 50 個開始大量 HTTP 500；原因是執行緒池上限 50；失敗的寫入其實已經存進去了（通知比預期多 9 倍） | `latency_vs_subs.png` |
-| 5:30–6:30 | **Q3**：分層消除失敗、吞吐量最高 27 倍；RR 成功率 43%→98% 但吞吐量只有 1.25 倍；500 訂閱仍全部失敗 | `deployment_compare.png`、`rr-comparison.png` |
-| 6:30–7:15 | **關鍵驗證**：CPU 沒用滿 → 不是算力問題；同一台 MN 只把上限 50 改成 100，100 訂閱成功率 45.7%→99.7%。「加 MN 變快」其實是「池子變多」 | `cpu_vs_subs.png`、`pool_compare.png` |
-| 7:15–8:00 | **成功標準檢核**（誠實列出未達成的兩項和原因）、部署建議與未來工作 | 報告第 6、8 節 |
+| 0:00–1:00 | **問題**：Lab 每個 container 只有 2～3 個訂閱，真實系統有數百個。訂閱多了，寫入端會不會被拖垮？三個問題 Q1～Q3 | 簡報第 1～2 頁 |
+| 1:00–2:30 | **架構與實驗設計**：IN + 4 台 MN（docker compose）、Nginx RR、負載產生器、接收端；三種部署的差別（切訂閱 vs 切寫入） | 簡報第 3～4 頁 |
+| 2:30–4:00 | **Q1、Q2**：延遲隨訂閱數線性上升，到 50 個開始大量 HTTP 500；原因是執行緒池上限 50；失敗的寫入其實已經存進去了（通知比預期多 9 倍） | 簡報第 5～6 頁 |
+| 4:00–4:45 | **對照結果**：同樣 50 個訂閱、50 筆寫入，1 台 vs 分層 4 台（下節） | 簡報第 7 頁 |
+| 4:45–6:15 | **Q3**：分層消除失敗、吞吐量最高 27 倍；RR 成功率 43%→98% 但吞吐量只有 1.25 倍；500 訂閱仍全部失敗 | 簡報第 8～9 頁 |
+| 6:15–7:15 | **關鍵驗證**：CPU 沒用滿 → 不是算力問題；同一台 MN 只把上限 50 改成 100，100 訂閱成功率 45.7%→99.7%。「加 MN 變快」其實是「池子變多」 | 簡報第 10 頁 |
+| 7:15–8:00 | **成功標準檢核**（誠實列出未達成的兩項和原因）、部署建議與未來工作 | 簡報第 11～12 頁 |
 
-## 現場對照（約 20 秒）
+## 對照結果
 
-Windows 終端機，專案根目錄：
-
-```bash
-# 1 台 MN 扛 50 個訂閱
-py -3.10 measurement/run_sweep.py --prefix demo_single --subs 50 --runs 1 --count 50 --warmup 5 --drain 5 --subs-http 1
-# 同樣 50 個訂閱，分給 4 台
-py -3.10 measurement/run_sweep.py --prefix demo_layer4 --subs 50 --runs 1 --count 50 --warmup 5 --drain 5 --subs-http 4 --layered 4
-```
-
-彩排時的結果：
+同樣 50 個訂閱、各寫 50 筆，事先跑好的結果：
 
 | | 成功 | 吞吐量 |
 |---|---|---|
-| 1 台 | 26 / 50 | 4.3 筆/秒 |
-| 4 台 | 50 / 50 | 35.8 筆/秒 |
+| 1 台 MN | 26 / 50 | 4.3 筆/秒 |
+| 分層 4 台 | 50 / 50 | 35.8 筆/秒 |
 
 要講的重點：
 - 1 台時，近一半的寫入回 HTTP 500。但接收端仍收到了這些寫入的部分通知，表示資料已經存進去了。
 - 分成 4 台後，每台只有 12～13 個訂閱，遠低於執行緒池上限 50，所以全部成功。
 
-**Demo 完要把現場資料移走**，不然之後重跑 `analyze.py` 時，會把 demo 組混進正式統計：
+如果被問到怎麼重現，可以給這兩行指令（VM 的 IN 和 4 台 MN 要先開好）：
 
 ```bash
-mkdir -p results/raw/archive_demo && mv results/raw/*_demo_* results/raw/archive_demo/
+py -3.10 measurement/run_sweep.py --prefix demo_single --subs 50 --runs 1 --count 50 --warmup 5 --drain 5 --subs-http 1
+py -3.10 measurement/run_sweep.py --prefix demo_layer4 --subs 50 --runs 1 --count 50 --warmup 5 --drain 5 --subs-http 4 --layered 4
 ```
-
-## 備案
-
-- **MN 沒回應或 VM 卡住**：不要現場修，直接改用 `results/sweep1_nocpu/` 和 `results/figures/` 的圖講。上面的彩排結果也可以直接引用。
-- **跑出來的數字和彩排不同**：正常，VM 狀態會影響延遲。重點是「1 台有失敗、4 台沒有」這個差異。
 
 ## 可能被問的問題
 
