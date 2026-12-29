@@ -5,6 +5,28 @@ Group 5｜Term Project（方向 ③ 效能與擴充性）
 
 提案投影片：[docs/Group5_Proposal_訂閱規模與寫入延遲_RR.pptx](docs/Group5_Proposal_訂閱規模與寫入延遲_RR.pptx)
 
+**期末報告：[docs/final-report.md](docs/final-report.md)**　｜　簡報：[docs/Group5_Final_訂閱規模與寫入延遲.pptx](docs/Group5_Final_訂閱規模與寫入延遲.pptx)　｜　Demo 流程：[docs/demo.md](docs/demo.md)　｜　量測端：[docs/A-measurement.md](docs/A-measurement.md)　｜　系統端：[docs/B-system.md](docs/B-system.md)
+
+## 結論
+
+1. **寫入變慢後會掉下懸崖**：單一 MN 的 p95 從 0 訂閱的 14 ms 增加到 50 訂閱的 135 ms；單台訂閱一超過約 50，就開始大量 HTTP 500（100 訂閱失敗 95%，500 訂閱全部失敗）。
+2. **瓶頸是軟體設定，不是算力**：失敗來自 OM2M `CoreExecutor` 執行緒池（上限 50）拒絕通知工作，此時 CPU 只用了 100～120%（滿載 200%）。同一台 MN 只把上限改成 100，100 訂閱的成功率就從 45.7% 升到 99.7%。
+3. **「加 MN 變快」其實是「池子變多」**：4 台 MN 跑在同一台 2 vCPU 的 VM 上，100 訂閱時失敗率 95%→0%、吞吐量 27 倍，因為每台的訂閱數降到上限以下。RR 同理：成功率 43%→98%，吞吐量只有 1.25 倍。
+4. **HTTP 500 不代表沒寫入**：OM2M 先寫入 cin 才派發通知，回 500 的資料其實已經存進去，客戶端盲目重送會造成重複資料。
+
+**部署建議**：先讓每台 MN 的訂閱數低於執行緒池上限；不夠時先調上限，再把 MN 放到不同主機。
+
+![執行緒池上限 50 vs 100](results/figures/pool_compare.png)
+
+![部署比較](results/figures/deployment_compare.png)
+
+| 提案的成功標準 | 結果 |
+|---|---|
+| 0→500 訂閱延遲曲線（含誤差範圍） | ✅ |
+| enc 比較分辨瓶頸 | ⚠️ Lab 8 不支援，改用執行緒池日誌與通知數佐證 |
+| 分層：500 訂閱時 p95 降低 ≥ 30% | ❌ 500 訂閱各組皆失敗（50 / 100 訂閱時降 36～56%，重複實驗只降 7～10%） |
+| RR：吞吐量近線性成長 | ❌ 1.25 倍 |
+
 ## 要回答的問題
 
 - Q1 訂閱數增加，寫入延遲怎麼成長？
