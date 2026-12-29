@@ -28,7 +28,7 @@ class Receiver(BaseHTTPRequestHandler):
         pass
 
 
-def trial(server, size, count, run, output):
+def trial(server, size, count, run, output, file):
     marker = f"{run}|{time.time():.6f}"
     with server.lock:
         server.paths.clear()
@@ -36,13 +36,18 @@ def trial(server, size, count, run, output):
     start = time.monotonic()
     response = request(URL, WRITER, 4, {"m2m:cin": {"con": marker}})
     elapsed = round((time.monotonic() - start) * 1000, 2)
-    time.sleep(3)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with server.lock:
+            if len(server.paths) >= count:
+                break
+        time.sleep(0.05)
     with server.lock:
         received = len(server.paths)
-    row = [size, count, run, response.status_code, elapsed, received]
+    row = [size, count, run, response.status_code, elapsed, received, count]
     print(row, flush=True)
-    if run:
-        output.writerow(row)
+    output.writerow(row)
+    file.flush()
 
 
 def main(size):
@@ -61,13 +66,13 @@ def main(size):
         server.paths = set()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         output = csv.writer(file)
-        output.writerow(["pool", "subs", "run", "http", "write_ms", "distinct_notifications_3s"])
+        output.writerow(["pool", "subs", "run", "http", "write_ms",
+                         "distinct_notifications", "expected_notifications"])
         try:
-            for count in (0, 10, 50, 100, 125):
+            for count in (50, 100, 125):
                 sync(1, count, f"http://{host}:19001")
                 for run in range(4):
-                    trial(server, size, count, run, output)
-                    file.flush()
+                    trial(server, size, count, run, output, file)
         finally:
             sync(1, 0, None)
             server.shutdown()

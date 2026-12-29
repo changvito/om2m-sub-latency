@@ -21,7 +21,7 @@ restore() {
 sudo -v
 trap restore EXIT
 sudo docker compose --profile four stop mn2 mn3 mn4
-for size in 50 100; do
+for size in 50 100 200; do
     echo "Testing mn1 with pool size $size"
     POOL_SIZE="$size" docker compose -f docker-compose.yml -f pool.yml config |
         sudo docker compose -p om2m-perf -f - up -d --force-recreate --no-deps mn1
