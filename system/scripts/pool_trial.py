@@ -1,4 +1,4 @@
-"""Single-MN diagnostic, separate from the formal latency benchmark."""
+"""Run repeated sequential writes for one MN thread-pool comparison."""
 
 import csv
 import sys
@@ -12,6 +12,9 @@ from subscriptions import inventory, sync
 
 
 URL = "http://127.0.0.1:8291/~/perf-mn1/perf-name1/PERF_WRITER/DATA"
+WRITES = 100
+REPEATS = 3
+NOTIFICATION_TIMEOUT = 2
 
 
 class Receiver(BaseHTTPRequestHandler):
@@ -28,46 +31,59 @@ class Receiver(BaseHTTPRequestHandler):
         pass
 
 
-def trial(server, size, count, run, output):
-    marker = f"{run}|{time.time():.6f}"
+def trial(server, pool, subs, repeat, seq, writer, file):
+    marker = f"pool{pool}-subs{subs}-repeat{repeat}-seq{seq}|{time.time():.6f}"
     with server.lock:
-        server.paths.clear()
         server.marker = marker.encode()
+        server.paths.clear()
     start = time.monotonic()
-    response = request(URL, WRITER, 4, {"m2m:cin": {"con": marker}})
-    elapsed = round((time.monotonic() - start) * 1000, 2)
-    time.sleep(3)
+    try:
+        response = request(URL, WRITER, 4, {"m2m:cin": {"con": marker}})
+        status = str(response.status_code)
+    except Exception as error:
+        status = type(error).__name__
+    elapsed = round((time.monotonic() - start) * 1000, 3)
+    deadline = time.monotonic() + NOTIFICATION_TIMEOUT
+    while time.monotonic() < deadline:
+        with server.lock:
+            if len(server.paths) >= subs:
+                break
+        time.sleep(0.02)
     with server.lock:
         received = len(server.paths)
-    row = [size, count, run, response.status_code, elapsed, received]
-    print(row, flush=True)
-    if run:
-        output.writerow(row)
+    writer.writerow([pool, subs, repeat, seq, status, elapsed, received, subs])
+    file.flush()
+    return status, received, elapsed
 
 
-def main(size):
+def main(pool):
+    pool = int(pool)
     admin = admin_origin(1)
     if inventory(URL, admin):
         raise SystemExit("mn1 has existing subscriptions")
     folder = Path(__file__).resolve().parents[2] / "results/raw"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"pool_{size}_{time.time_ns()}.csv"
-    print(path, flush=True)
-    ThreadingHTTPServer.request_queue_size = 1024
+    path = folder / f"pool_formal_{pool}_{time.time_ns()}.csv"
     host = setting(1, "cseBaseAddress")
+    ThreadingHTTPServer.request_queue_size = 1024
     with ThreadingHTTPServer((host, 19001), Receiver) as server, path.open("x") as file:
         server.lock = threading.Lock()
-        server.marker = b"no-probe-in-progress"
+        server.marker = b"not-in-use"
         server.paths = set()
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        output = csv.writer(file)
-        output.writerow(["pool", "subs", "run", "http", "write_ms", "distinct_notifications_3s"])
+        writer = csv.writer(file)
+        writer.writerow(["pool", "subs", "repeat", "seq", "http", "write_ms",
+                         "notifications", "expected_notifications"])
+        print(f"pool={pool} output={path}", flush=True)
         try:
-            for count in (0, 10, 50, 100, 125):
-                sync(1, count, f"http://{host}:19001")
-                for run in range(4):
-                    trial(server, size, count, run, output)
-                    file.flush()
+            for subs in (50, 100, 125):
+                sync(1, subs, f"http://{host}:19001")
+                for repeat in range(1, REPEATS + 1):
+                    for seq in range(WRITES + 1):
+                        result = trial(server, pool, subs, repeat, seq, writer, file)
+                        if seq == 0:
+                            print(f"subs={subs} repeat={repeat} warmup={result}", flush=True)
+                    print(f"subs={subs} repeat={repeat} complete", flush=True)
         finally:
             sync(1, 0, None)
             server.shutdown()
